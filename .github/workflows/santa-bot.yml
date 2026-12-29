@@ -31,7 +31,7 @@ jobs:
       - name: Run bot loop
         run: bash test_runner_gha.sh
         env:
-          INTERVAL: "60"
+          INTERVAL: "30"
           TARGET: "150"
-          MAX_RUNTIME: "3300"
+          MAX_RUNTIME: "2400"
           # Note: the cache post-action below will save the updated state file
