@@ -2,13 +2,19 @@ name: Naturals Santa Bot
 
 on:
   schedule:
-    - cron: '0 * * * *'   # Once per hour, at the top of the hour
-  workflow_dispatch:       # Manual trigger from the Actions tab
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+# Serialize runs: if a run is already active, the new one waits (pending)
+# instead of overlapping. Only one pending run is kept (queue: single).
+concurrency:
+  group: naturals-santa-bot
+  cancel-in-progress: true
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 60    # Job dies at 60 min max (well under GitHub's 6h ceiling)
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repo
@@ -20,13 +26,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests
-
-      - name: Restore session state
-        uses: actions/cache@v4
-        with:
-          path: .naturals_state.json
-          key: naturals-santa-state-${{ runner.os }}
+        run: pip install -r requirements.txt
 
       - name: Run bot loop
         run: bash test_runner_gha.sh
@@ -34,4 +34,3 @@ jobs:
           INTERVAL: "30"
           TARGET: "150"
           MAX_RUNTIME: "2400"
-          # Note: the cache post-action below will save the updated state file
