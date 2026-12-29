@@ -4,9 +4,9 @@
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INTERVAL="${INTERVAL:-60}"
+INTERVAL="${INTERVAL:-30}"
 TARGET="${TARGET:-150}"
-MAX_RUNTIME="${MAX_RUNTIME:-3300}"   # 55 minutes max
+MAX_RUNTIME="${MAX_RUNTIME:-2400}"   # 55 minutes max
 TOTAL=0
 SUCCESS=0
 FAILED=0
