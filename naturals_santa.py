@@ -63,6 +63,12 @@ DEFAULT_CFG = {
     "spawn": {"coal_chance": 0.15, "coal_from_s": 3, "gold_chance": 0.1, "gold_from_s": 5},
 }
 
+# Score bounds — every submitted round must land inside [MIN, MAX].
+# MIN = 100 → minimum to earn the 100-point reward
+# MAX = 200 → "humanly possible" cap; above this is not realistic gameplay
+MIN_REWARD_SCORE = 100.0
+MAX_HUMAN_SCORE = 200.0
+
 BRAND = "LOOT JUNCTION"
 BANNER = (
     "============================================\n"
@@ -339,32 +345,63 @@ def simulate_round(cfg, seconds=30, catch_prob=0.92, seed=None, coal_prob=None):
     }
 
 
-def pick_round(cfg, seconds, target, tries=4000):
-    """Pick a simulated round whose score is close to target (self-consistent, looks human-played)"""
+def pick_round(cfg, seconds, target,
+               min_score=MIN_REWARD_SCORE,
+               max_score=MAX_HUMAN_SCORE,
+               tries=6000):
+    """Pick a simulated round whose score is inside [min_score, max_score].
+
+    - If target > 0: picks the score closest to target (still clamped to the range).
+    - If target <= 0: picks a random score inside the range (natural variety).
+    - The fallback sweep varies both catch_prob and coal_prob so the score
+      doesn't collapse into a single narrow band.
+    """
     best = None
-    best_diff = None
+    best_key = None
+
+    # Primary sweep — wide spread of "player skill" profiles
     for _ in range(tries):
-        p = random.choice([0.85, 0.88, 0.9, 0.92, 0.94, 0.96, 1.0])
-        s = simulate_round(cfg, seconds=seconds, catch_prob=p, seed=random.randrange(1 << 30))
-        if s["score"] <= 0:
+        p = random.uniform(0.70, 0.98)          # catch rate for scoops/golds
+        cp = random.uniform(0.10, 0.50)         # coal catch rate (lower = dodge more coal)
+        s = simulate_round(cfg, seconds=seconds, catch_prob=p, coal_prob=cp,
+                           seed=random.randrange(1 << 30))
+        sc = s["score"]
+        if not (min_score <= sc <= max_score):
             continue
-        if target:
-            if s["score"] < target:
-                continue
-            diff = s["score"] - target
+        if target and target > 0:
+            key = abs(sc - target)
         else:
-            diff = -s["score"]
-        if best is None or diff < best_diff:
-            best, best_diff = s, diff
-        if target and diff <= max(2.0, target * 0.04):
+            key = random.random()
+        if best is None or key < best_key:
+            best, best_key = s, key
+        if target and target > 0 and key <= 4.0:
             break
-    if best is None:
-        # Target not reached: catch everything (dodge coal) for max possible score
-        cand = [simulate_round(cfg, seconds=seconds, catch_prob=1.0, coal_prob=0.0,
-                               seed=random.randrange(1 << 30))
-                for _ in range(200)]
-        best = max(cand, key=lambda x: x["score"])
-    return best
+
+    if best is not None:
+        return best
+
+    # Fallback 1 — same profile, wider exploration
+    for _ in range(8000):
+        p = random.uniform(0.60, 0.99)
+        cp = random.uniform(0.05, 0.60)
+        s = simulate_round(cfg, seconds=seconds, catch_prob=p, coal_prob=cp,
+                           seed=random.randrange(1 << 30))
+        if min_score <= s["score"] <= max_score:
+            return s
+
+    # Fallback 2 — closest possible to the allowed range (extremely rare)
+    def _dist(x):
+        sc = x["score"]
+        if min_score <= sc <= max_score:
+            return 0.0
+        return min(abs(sc - min_score), abs(sc - max_score))
+
+    cands = [simulate_round(cfg, seconds=seconds,
+                            catch_prob=random.uniform(0.60, 0.99),
+                            coal_prob=random.uniform(0.05, 0.60),
+                            seed=random.randrange(1 << 30))
+             for _ in range(1000)]
+    return min(cands, key=_dist)
 
 
 SKIP_PLAY_CODES = ("no_plays_left", "already_played", "draw_closed", "no_open_draw")
@@ -373,6 +410,9 @@ AUTH_ERROR_CODES = ("no_token", "token_invalid")
 
 def cmd_santa(args):
     state = load_state()
+    min_score = getattr(args, "min_score", MIN_REWARD_SCORE)
+    max_score = getattr(args, "max_score", MAX_HUMAN_SCORE)
+
     for attempt in range(args.attempts):
         print("\n=== Round %d ===" % (attempt + 1))
         print("Start: POST games/santa-catch/start/ ...")
@@ -392,14 +432,17 @@ def cmd_santa(args):
         cfg = _merge_cfg(d.get("config"))
         print("  Got session, %ds, config: %s" % (seconds, json.dumps(cfg, ensure_ascii=False)))
 
-        sim = pick_round(cfg, seconds, args.target)
+        sim = pick_round(cfg, seconds, args.target,
+                         min_score=min_score, max_score=max_score)
         print("  Simulated round: score=%.2f  scoops=%d golds=%d serves=%d coal=%d top_streak=%d misses=%d"
               % (sim["score"], sim["scoops"], sim["golds"], sim["serves"], sim["coal_hits"], sim["top_streak"], sim["misses"]))
 
         wait = args.wait if args.wait is not None else seconds + 1
         if wait > 0:
-            print("  Waiting %ds so the session expires server-side ..." % wait)
-            time.sleep(wait)
+            jitter = random.uniform(0.3, 1.5)
+            total_wait = wait + jitter
+            print("  Waiting %.1fs (%.0fs base + %.1fs jitter) ..." % (total_wait, wait, jitter))
+            time.sleep(total_wait)
 
         payload = dict(sim)
         payload["session"] = session
@@ -541,6 +584,10 @@ examples:
     p.add_argument("--target", type=float, default=150, help="target score (>=100 for draw), default 150")
     p.add_argument("--wait", type=float, default=None, help="seconds to wait after start, default=round length+1")
     p.add_argument("--attempts", type=int, default=1)
+    p.add_argument("--min-score", type=float, default=MIN_REWARD_SCORE,
+                   help="minimum acceptable score (default 100)")
+    p.add_argument("--max-score", type=float, default=MAX_HUMAN_SCORE,
+                   help="maximum acceptable score (default 200)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_santa)
 
@@ -555,6 +602,10 @@ examples:
     p.add_argument("--target", type=float, default=150)
     p.add_argument("--wait", type=float, default=None)
     p.add_argument("--attempts", type=int, default=1)
+    p.add_argument("--min-score", type=float, default=MIN_REWARD_SCORE,
+                   help="minimum acceptable score (default 100)")
+    p.add_argument("--max-score", type=float, default=MAX_HUMAN_SCORE,
+                   help="maximum acceptable score (default 200)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_all)
 
