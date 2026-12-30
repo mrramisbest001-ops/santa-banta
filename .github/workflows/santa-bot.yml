@@ -2,11 +2,10 @@ name: Naturals Santa Bot
 
 on:
   schedule:
-    - cron: '0 * * * *'
-  workflow_dispatch:
+    - cron: '0 * * * *'   # once per hour, at :00 UTC
+  workflow_dispatch:       # manual trigger from the Actions tab
 
-# Serialize runs: if a run is already active, the new one waits (pending)
-# instead of overlapping. Only one pending run is kept (queue: single).
+# Serialize runs: a new run cancels an in-progress one instead of overlapping.
 concurrency:
   group: naturals-santa-bot
   cancel-in-progress: true
@@ -31,6 +30,4 @@ jobs:
       - name: Run bot loop
         run: bash test_runner_gha.sh
         env:
-          INTERVAL: "30"
-          TARGET: "150"
           MAX_RUNTIME: "2400"
